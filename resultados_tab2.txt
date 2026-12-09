@@ -1,0 +1,25 @@
+OK   durante el cálculo en Worker el hilo de interfaz sigue respondiendo (12 ticks de 10 ms en los primeros 200 ms)
+OK   el Worker devolvió la criba y las densidades (B=158, K=3.944.312)
+Cálculo matemático: 578 ms · celdas gráficas: 13.824 de 3.944.312 enteros (agregado, partición exacta ⌊iB/G⌋) · recorrido del dominio en Worker: 344 ms
+OK   cambios rápidos de parámetros: solo vale el último resultado (B=40, K=64000)
+cálculo {"7":{"ms_total":140,"cells":343,"K":"343","bytes_celdas":13377},"26":{"ms_total":256,"cells":17576,"K":"17576","bytes_celdas":685464},"27":{"ms_total":135,"cells":13824,"K":"19683","bytes_celdas":539136},"60":{"ms_total":304,"cells":13824,"K":"216000","bytes_celdas":539136},"100":{"ms_total":317,"cells":13824,"K":"1000000","bytes_celdas":539136},"158":{"ms_total":370,"cells":13824,"K":"3944312","bytes_celdas":539136}}
+GL {"ok":true,"err":null,"on":true}
+OK   WebGL2 disponible y activo
+OK   el canvas WebGL2 contiene celdas dibujadas (139149 píxeles no transparentes)
+dibujo por fotograma {"gl_ms":7.458333333333333,"canvas_ms":10.698333333333721,"celdas_visibles":17576}
+OK   buffers GL creados
+OK   manejadores resize: añadidos 12 / retirados 11 (sin acumulación tras 10 ciclos)
+OK   ningún ciclo de animación activo fuera de la pestaña
+EV []
+OK   workers de T-TAC vivos fuera de la pestaña: 0 (los workers propios de la página, p. ej. el motor Python, no cuentan: 1 en total)
+OK   recursos WebGL liberados al abandonar la pestaña
+OK   al volver, el renderizador se restablece
+OK   E-06 detenido: no llega ningún resultado después
+OK   E-12 incluye comparación con el motor del Laboratorio y coincide
+{ "resultado": { "analitico": { "valor": "2438", "ms": 0.1, "operaciones": "O(2^π(p))", "memoria_bytes": 0 }, "directo": { "valor": "2438", "ms": 23.2, "operaciones": 64000, "memoria_bytes": 256000 }, "coinciden": true, "celdas_graficas": 13824, "memoria_celdas_aprox_bytes": 829440, "nota": "La comparación con el motor del Laboratorio (laboratorio_actual) la añade la interfaz en el hilo principal cuando L ≥ 2 y L+B³ ≤ 5·10^6.", "laboratorio_actual": { "valor_familia_p": "2438", "ms": 14.1, "memoria_bytes_spf": 256008, "coincide_con_analitico": true } }, "metodo": "medición con performance.now(
+OK   cambio de idioma: pestaña en inglés
+OK   cambio de idioma: parámetros, selección y orientación conservados
+OK   pinza táctil: zoom 0.80 → 2.40
+OK   toque en una celda selecciona un entero exacto
+OK   sin errores de página 
+TODO OK

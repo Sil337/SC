@@ -1,0 +1,42 @@
+OK   pestaña «Teoría Toroidal» junto a Laboratorio
+OK   Ir a n=37 selecciona 37
+OK   la selección sobrevive a rotación y zoom
+OK   identidad: n = 37 (2 cifras)T-TAC-01: (x,y,z) = (1, 5, 0)  ←  n = L + x + B·y + B²·zT-TAC-06: n′ = 307  (5, 1, 6)T-TAC-09: (u,v) = 
+OK   en pausa: 0 fotogramas dibujados y ángulo exacto conservado (29,18.66472)
+OK   reanudar: vuelve a animar
+OK   un único ciclo de animación activo (~29 rAF/s)
+OK   rotación/animación no re-ejecutan el cálculo matemático
+OK   al abandonar la pestaña se libera el ciclo
+OK   Laboratorio sigue funcionando junto a la nueva pestaña
+OK   individual: Cálculo matemático: 77 ms · celdas gráficas: 343 de 343 enteros (individual) · recorrido del dominio en Worker
+OK   agregado+criba (K=216000): Cálculo matemático: 166 ms · celdas gráficas: 13.824 de 216.000 enteros (agregado, partición exacta ⌊iB/G⌋) · 
+OK   agregado B=200 (K=8e6, sin criba, filas): Cálculo matemático: 149 ms · celdas gráficas: 13.824 de 8.000.000 enteros (agregado, partición exacta ⌊iB/G⌋)  | ⚠ Dominio fuera del rango verificable aquí (K > 4·10^6 o L+K > 10^12):
+OK   L>2^53 individual: Cálculo matemático: 1 ms · celdas gráficas: 729 de 729 enteros (individual) | ⚠ Dominio fuera del rango verificable aquí (K > 4·10^6 o L+K > 10^12):
+OK   B=1000 (K=1e9): Cálculo matemático: 246 ms · celdas gráficas: 13.824 de 1.000.000.000 enteros (agregado, partición exacta ⌊iB/ | ⚠ Dominio fuera del rango verificable aquí (K > 4·10^6 o L+K > 10^12):
+OK   mínimo B=2: Cálculo matemático: 31 ms · celdas gráficas: 8 de 8 enteros (individual) · recorrido del dominio en Worker: 17
+OK   Ir a n «-5» → rechaza
+OK   Ir a n «12.3» → rechaza
+OK   Ir a n «1e6» → rechaza
+OK   Ir a n «abc» → rechaza
+OK   Ir a n «37» → acepta
+OK   Ir a n «1.000.003» → acepta
+OK   16 teoremas verificados con parámetros vigentes: todos ✔
+OK   E-01: BB mod porientacionecuacionincidencias22planos diagonales alternosx + 2y + 1z ≡ 0 (mod 3)3
+OK   E-02: qmultiplos_A_qfamilia_T_PART_O_qperiodo_P_q24000399923266613326516005323071142304210117271
+OK   E-03: conjuntoproductoposiciones2240003326662·3613335516002·5108003·5155332·3·5302667711422·7145
+OK   E-04: caraposicionesmultiplos_de_pfraccionx=09001290.14333x=299001290.14333y=09001290.14333y=299
+OK   E-05: seccionposicionesmultiplosfraccionz=109001290.14333y=109001290.14333x=109001290.14333x=y90
+OK   E-06: { "suma_simetrica": "64001", "primos_en_dominio": 6413, "posiciones_n_primo_con_simetri
+OK   E-07: kS_kmultiplos_de_pprimos01001269229841732184827438614544560224172686619215071178449174{ "
+OK   E-08: { "M": "120", "q": "4", "orbitas_D": "4", "longitud_T": "30", "cierre_Tq_mod_M": "0",
+OK   E-09: jprimoP_jphiexcluidosrho_pctproyeccion_ok1221150.0000true2362433.3333true353082226.6666tru
+OK   E-10: kB_k=p^(3^k)cifrasB_k^3 = B_{k+1}031true1272true2196835true3762559748498713true44434264882
+OK   E-11: { "resultado": { "analitica_Mobius": { "valor": "114248", "ms": 0.1 }, "direc
+OK   E-12: { "resultado": { "analitico": { "valor": "8228", "ms": 0, "operaciones": "O(2^
+OK   E-02 verificado contra criba independiente
+OK   E-11 analítica = directa = acumulativa
+E-04: caraposicionesmultiplos_de_pfraccionx=09001290.14333x=299001290.14333y=09001290.14333y=299001290.14333z=09001290.14333z=299001290.14333{ "suma_caras": 774, "frontera_sin_duplicar": 722, "duplicados_en_aristas_y_vertices": 52, "metodo": "T-TAC-07 por progresión modular; frontera enumerada una sola vez (T-TAC-03)" }4 ms · T-TAC v1.0
+OK   móvil 390px: sin desbordamiento horizontal de página
+errores de página: []
+OK   sin errores de página
+TODO OK
