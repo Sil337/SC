@@ -2500,18 +2500,22 @@ const api=Object.freeze({SEGURIDAD,segmentos,cubre,plegar,capDinamica,capEstatic
     BASEN = lo; return (BASE = out); }
   function primerosBase(k) { var lim = 64; while (basePrimes(lim).length < k) lim *= 2; return BASE; }   /* los k primeros primos, sin cota fija: se amplía hasta tenerlos */
   var AUDN = new Map();   /* n (decimal) → veredicto literal del auditor (verificar_numero_manual) */
-  function classify(n) {         /* Estados: primo · compuesto · ninguna (n<2) · nd (clasificación no disponible) · rechazada (evidencia rechazada) */
+  /* La admisión de Number selecciona una ruta; no determina la propiedad matemática. */
+  function classify(n) {
     M.ncl = (M.ncl || 0) + 1;
     if (n < 2n) return { st: 'ninguna', txt: Lg('ni primo ni compuesto', 'neither prime nor composite'), fac: [] };
-    if (!admiteNumber(n)) {
-      var ad0 = window.TTAC_ADAPTADOR;
-      if (ad0 && ad0.esCertificado(n)) return { st: 'primo', txt: Lg('primo (certificado UIS verificado)', 'prime (verified UIS certificate)'), fac: [] };
-      var au = AUDN.get(String(n)); if (au) return au.st === 'primo' ? { st: 'primo', txt: Lg('primo · auditor: ', 'prime · auditor: ') + au.txt, fac: [] } : au.st === 'compuesto' ? { st: 'compuesto', txt: Lg('compuesto · auditor: ', 'composite · auditor: ') + au.txt, fac: [] } : { st: 'nd', txt: Lg('sin demostración de primalidad · auditor: ', 'no primality proof · auditor: ') + au.txt, fac: [] };
+    var ad0 = AD(), au = AUDN.get(String(n));
+    if (ad0 && ad0.esCertificado(n)) return { st: 'primo', txt: Lg('primo (certificado UIS verificado)', 'prime (verified UIS certificate)'), fac: [] };
+    if (au && (au.st === 'primo' || au.st === 'compuesto')) return { st: au.st, txt: Lg('auditor: ', 'auditor: ') + au.txt, fac: [] };
+    var safe = admiteNumber(n), x = safe ? Number(n) : null, fac = [], need = safe ? Math.ceil(Math.sqrt(x)) + 1 : null, i, q;
+    if (!safe || !CAS.baseCabe(need, CAS.proceso())) {
+      /* Misma divisibilidad exacta en BigInt, sin conversión ni frontera de magnitud. */
+      if (n === 2n) return { st: 'primo', txt: Lg('primo', 'prime'), fac: [[2, 1]] };
+      if (n % 2n === 0n) return { st: 'compuesto', txt: Lg('compuesto: divisible por 2', 'composite: divisible by 2'), fac: [] };
+      if (au) return { st: 'nd', txt: Lg('Identidad exacta; resultado del auditor: ', 'Exact identity; auditor result: ') + au.txt, fac: [] };
       if (ad0 && ad0.esRechazado(n)) return { st: 'rechazada', txt: Lg('evidencia rechazada por el verificador', 'evidence rejected by the verifier'), fac: [] };
-      return { st: 'nd', txt: Lg('clasificación no disponible: n excede la división por primos base (hasta ' + (CAS ? CAS.maxNumber : 'N/D') + ', T-CAS-6) y no hay certificado verificado registrado para este n', 'classification not available: n exceeds division by base primes (up to ' + (CAS ? CAS.maxNumber : 'N/D') + ', T-CAS-6) and no verified certificate is registered for this n'), fac: [] };
+      return { st: 'nd', txt: Lg('Identidad matemática establecida. Clasificación pendiente de resolución.', 'Mathematical identity established. Classification pending resolution.'), fac: [] };
     }
-    var x = Number(n), fac = [], need = Math.ceil(Math.sqrt(x)) + 1, i, q;
-    if (!CAS.baseCabe(need, CAS.proceso())) return { st: 'nd', txt: Lg('clasificación pendiente: recursos de la ruta', 'classification pending: route resources'), fac: [] };
     var bp = basePrimes(need);
     for (i = 0; i < bp.length; i++) { q = bp[i]; if (q * q > x) break; if (x % q === 0) { var e = 0; while (x % q === 0) { x /= q; e++; } fac.push([q, e]); } }
     if (x > 1) fac.push([x, 1]);
@@ -2904,7 +2908,10 @@ const api=Object.freeze({SEGURIDAD,segmentos,cubre,plegar,capDinamica,capEstatic
       x = BigInt(C.ix[k]); y = BigInt(C.iy[k]); z = BigInt(C.iz[k]); w = C.wPr; f = 4 * k;
       cl = !M.multOK ? 'pend' : (C.low[k] ? 'ninguna' : C.prND ? 'nd' : C.fPr[k] > 0 ? 'primo' : 'compuesto');
     } else { x = REF.x0 + BigInt(k % REF.nx); y = REF.y0 + BigInt(Math.floor(k / REF.nx) % REF.ny); z = REF.z0 + BigInt(Math.floor(k / (REF.nx * REF.ny))); f = REF.flags[k]; cl = f & 64 ? 'ninguna' : f & 32 ? 'nd' : f & 1 ? 'primo' : 'compuesto'; }
-    return { region: false, k: k, x: x, y: y, z: z, n: TT.dir(M.L, M.B, x, y, z), cl: cl, u: x, v: y + M.B * z };
+    var n = TT.dir(M.L, M.B, x, y, z), au = AUDN.get(String(n));
+    if (primeKnown(n)) cl = 'primo';
+    else if (au && au.st === 'compuesto') cl = 'compuesto';
+    return { region: false, k: k, x: x, y: y, z: z, n: n, cl: cl, u: x, v: y + M.B * z };
   }
   function posOf(g, sep) {   /* posición gráfica (float, solo proyección) */
     var kd = gKind(g), k = gBase(g);
@@ -3348,7 +3355,10 @@ const api=Object.freeze({SEGURIDAD,segmentos,cubre,plegar,capDinamica,capEstatic
      n = TT.dir(L,B,x,y,z) (motor); primo = fracción de primos de la celda calculada por el recorrido exacto del dominio (C.fPr, tamiz). ===== */
   function cellXYZ(k) { return [C.aLo[C.ix[k]], C.aLo[C.iy[k]], C.aLo[C.iz[k]]]; }   /* esquina mínima (BigInt) */
   function cellN(k) { var c = cellXYZ(k); return TT.dir(M.L, M.B, BigInt(c[0]), BigInt(c[1]), BigInt(c[2])); }
-  function primeKnown() { return M.indiv && M.multOK && !C.prND; }
+  function primeKnown(n) {
+    var ad = AD(), au = AUDN.get(String(n));
+    return !!((ad && ad.esCertificado(n)) || (au && au.st === 'primo') || (M.sel === n && M.selCl && M.selCl.st === 'primo'));
+  }
   /* Posición gráfica de la coordenada entera t (índice 0…B−1): (t + ½)/B·2 − 1. Con celdas individuales es el centro de la celda t; con celdas agregadas, la posición de la coordenada t dentro del bloque.
      Los tres ejes nacen en axisOrigin() = posición de la coordenada 0 = (0,0,0); la marca 0 de cada eje está en esa intersección. */
   function axisOrigin() { return phiB(0n, M.B); }
@@ -3405,7 +3415,25 @@ const api=Object.freeze({SEGURIDAD,segmentos,cubre,plegar,capDinamica,capEstatic
   }
   function certDe(n) { var ad = AD(); return ad && ad.certificadoDe ? ad.certificadoDe(n) : null; }
   /* Selección: la clasificación se calcula UNA vez al cambiar n (no por fotograma). */
-  function setSel(n, region) { if (n !== M.sel) V.follow = ''; M.sel = n; M.selRegion = region || null; M.selCl = n === null ? null : classify(n); M.selFac = {}; if (M.selCl) M.selCl.fac.forEach(function (f) { M.selFac[f[0]] = 1; }); }
+  function setSel(n, region) { if (n !== M.sel) V.follow = ''; M.sel = n; M.selRegion = region || null; M.selCl = n === null ? null : classify(n); M.selFac = {}; if (M.selCl) M.selCl.fac.forEach(function (f) { M.selFac[f[0]] = 1; }); if (M.selCl && (M.selCl.st === 'nd' || M.selCl.st === 'rechazada')) resolverSeleccion(n); }
+  /* Solicitud matemática individual independiente de píxeles, zoom y recorrido global. */
+  var AUD_PENDING = new Map();
+  function resolverSeleccion(n) {
+    var ad = AD(), key = String(n);
+    if (AUD_PENDING.has(key) || AUDN.has(key)) return;
+    if (!ad || !ad.verificarNumero || !ad.capacidades().numero) {
+      M.selCl.txt = Lg('Identidad exacta. Clasificación pendiente: enlace al auditor no disponible.', 'Exact identity. Classification pending: auditor connection unavailable.'); return;
+    }
+    var tarea = Promise.resolve().then(function () { return ad.verificarNumero(n); });
+    AUD_PENDING.set(key, tarea);
+    tarea.then(function (r) {
+      var es = r && r.estado;
+      if (r) AUDN.set(key, { st: es === 'PRIMO_DETERMINISTA' ? 'primo' : es === 'COMPUESTO_VERIFICADO' ? 'compuesto' : 'nd', txt: (isEn() ? r.veredicto_en : r.veredicto_es) || es || '' });
+      if (M.sel === n) { M.selCl = classify(n); selInfo(); V.dirty = true; request(); }
+    }, function () {
+      if (M.sel === n) { M.selCl.txt = Lg('Identidad exacta. Clasificación pendiente: error del enlace al auditor.', 'Exact identity. Classification pending: auditor connection error.'); selInfo(); V.dirty = true; request(); }
+    }).finally(function () { AUD_PENDING.delete(key); });
+  }
   function selFactors() { return M.selFac || {}; }
   /* multiplos de p en una caja de enteros: aritmética exacta por fila (progresión aritmética), sin tamiz */
   function multiplosCaja(bx, p, Lp, Bp, B2p, capRows) {
