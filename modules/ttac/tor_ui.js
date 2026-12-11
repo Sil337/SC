@@ -16,23 +16,39 @@
   var V = { rx: -22, ry: 35, rz: 0, zoom: 0.8, px: 0, py: 0, auto: 0, tauto: 0, playing: true, dir: 1, speed: 20, sync: true, tratio: 1.6, dirty: true, raf: 0, last: 0, user: false, frames: 0, draws: 0, hov: -1, follow: '' };
   var U = { lbl: true, mode: 'mult', view: 'all', sec: 'none', secK: 0, layer: -1, sep: 0, sepMode: 'caras', alpha: 0.55, cube: true, torus: true, axes: true, center: true, conns: true, torKind: 'dom', Ct: 40, Ng: 300, onlyInc: false, rep: 'ind', budgetMB: 0, frameMs: 250, scanMs: 120000 };   /* rep: representación ('ind' = un elemento por entero, resolución adaptativa por píxeles; 'den' = densidad regional, opción explícita). budgetMB: presupuesto de memoria (0 = automático: memoria del dispositivo / 16). Ninguno es una condición aritmética. */
   var tok = 0, pend = 0, pendingRecalc = false, glWant = false;
-  var BIG = { SIEVEMAX: Math.max(1000000, Math.floor(((typeof navigator !== 'undefined' && navigator.deviceMemory) || 4) * 1073741824 / 256)), NUMMAX: 1000000000000 };   /* SIEVEMAX: presupuesto de memoria para materializar SPF (K·4 bytes ≤ memoria/64), adaptativo; NUMMAX: alcance de los primos base (≤ 10^6) de la ruta materializada */   /* numéricos: serializables al Worker */
+  var CAS = (typeof self !== 'undefined' && self.TTAC_CAS) || null;   /* T-CAS (ttac_cas.js): todo límite numérico del camino aritmético vive en esa fórmula; esta interfaz no define ninguno */
+  var BIG = { SIEVEMAX: 0, VENT: 0 };   /* derivados de T-CAS-2/4 en cada recálculo (refreshBIG); serializables al Worker */
+  function refreshBIG() { BIG.SIEVEMAX = CAS ? CAS.capacidadSPF() : 0; BIG.VENT = CAS ? CAS.ventana(2) : 0; }
+  function admiteNumber(n) { return !!CAS && CAS.admiteNumber(n); }   /* T-CAS-6: admisión de la ruta con Number, no frontera del dominio */
+  refreshBIG();
 
-  /* ----- primos base (para generadores del toroide y clasificación hasta 10^12) ----- */
+  /* ----- primos base (para generadores del toroide y clasificación hasta BIG.NUMMAX) ----- */
   var BASE = null;
-  function basePrimes() { if (BASE) return BASE; var N = 1000000, c = new Uint8Array(N + 1), out = [], i, j; for (i = 2; i <= N; i++) { if (!c[i]) { out.push(i); for (j = i * i; j <= N; j += i) c[j] = 1; } } return (BASE = out); }
+  var FRZ = null;   /* estado congelado del recorrido por etapas (T-CAS-1): { key, next, acc } */
+  var BASEN = 0;
+  function basePrimes(minN) {   /* EXTIENDE la lista conservada: los primos ya hallados no se recalculan; el tramo (BASEN, N] se criba con ellos */
+    var need = Math.max(2, minN || 0); if (BASE && BASEN >= need) return BASE;
+    var out = BASE || [], lo = BASEN, i, j, q, st;
+    if (!BASE) { var c0 = new Uint8Array(need + 1); for (i = 2; i <= need; i++) { if (!c0[i]) { out.push(i); for (j = i * i; j <= need; j += i) c0[j] = 1; } } lo = need; }
+    while (lo < need) {   /* cada paso cubre hasta lo² (suficiente por T-NNM: el menor factor primo de un compuesto m es ≤ √m) */
+      var hi = Math.min(need, lo * lo), seg = new Uint8Array(hi - lo), np = out.length;
+      for (i = 0; i < np; i++) { q = out[i]; if (q * q > hi) break; st = Math.max(q * q, Math.ceil((lo + 1) / q) * q); for (j = st; j <= hi; j += q) seg[j - lo - 1] = 1; }
+      for (j = lo + 1; j <= hi; j++) if (!seg[j - lo - 1]) out.push(j);
+      lo = hi; }
+    BASEN = lo; return (BASE = out); }
+  function primerosBase(k) { var lim = 64; while (basePrimes(lim).length < k) lim *= 2; return BASE; }   /* los k primeros primos, sin cota fija: se amplía hasta tenerlos */
   var AUDN = new Map();   /* n (decimal) → veredicto literal del auditor (verificar_numero_manual) */
   function classify(n) {         /* Estados: primo · compuesto · ninguna (n<2) · nd (clasificación no disponible) · rechazada (evidencia rechazada) */
     M.ncl = (M.ncl || 0) + 1;
     if (n < 2n) return { st: 'ninguna', txt: Lg('ni primo ni compuesto', 'neither prime nor composite'), fac: [] };
-    if (n > BIG.NUMMAX) {
+    if (!admiteNumber(n)) {
       var ad0 = window.TTAC_ADAPTADOR;
       if (ad0 && ad0.esCertificado(n)) return { st: 'primo', txt: Lg('primo (certificado UIS verificado)', 'prime (verified UIS certificate)'), fac: [] };
       var au = AUDN.get(String(n)); if (au) return au.st === 'primo' ? { st: 'primo', txt: Lg('primo · auditor: ', 'prime · auditor: ') + au.txt, fac: [] } : au.st === 'compuesto' ? { st: 'compuesto', txt: Lg('compuesto · auditor: ', 'composite · auditor: ') + au.txt, fac: [] } : { st: 'nd', txt: Lg('sin demostración de primalidad · auditor: ', 'no primality proof · auditor: ') + au.txt, fac: [] };
       if (ad0 && ad0.esRechazado(n)) return { st: 'rechazada', txt: Lg('evidencia rechazada por el verificador', 'evidence rejected by the verifier'), fac: [] };
-      return { st: 'nd', txt: Lg('clasificación no disponible: n excede la división por primos base (hasta 10^12) y no hay certificado verificado registrado para este n', 'classification not available: n exceeds division by base primes (up to 10^12) and no verified certificate is registered for this n'), fac: [] };
+      return { st: 'nd', txt: Lg('clasificación no disponible: n excede la división por primos base (hasta ' + CAS.maxNumber + ', T-CAS-6) y no hay certificado verificado registrado para este n', 'classification not available: n exceeds division by base primes (up to ' + CAS.maxNumber + ', T-CAS-6) and no verified certificate is registered for this n'), fac: [] };
     }
-    var x = Number(n), fac = [], bp = basePrimes(), i, q;
+    var x = Number(n), fac = [], bp = basePrimes(Math.ceil(Math.sqrt(x)) + 1), i, q;
     for (i = 0; i < bp.length; i++) { q = bp[i]; if (q * q > x) break; if (x % q === 0) { var e = 0; while (x % q === 0) { x /= q; e++; } fac.push([q, e]); } }
     if (x > 1) fac.push([x, 1]);
     if (fac.length === 1 && fac[0][1] === 1) return { st: 'primo', txt: Lg('primo', 'prime'), fac: fac };
@@ -75,7 +91,7 @@
     function isq(n) { if (n < 2n) return n; var r = BigInt(Math.floor(Math.sqrt(Number(n)))); while (r * r > n) r--; while ((r + 1n) * (r + 1n) <= n) r++; return r; }
     if (d.kind === 'box') {   /* v1.2.9 · refinamiento de la región visible: clasificación individual de cada entero de la caja, por filas contiguas (tamiz segmentado exacto LIB.ventana) */
       var Lq = BigInt(d.L), Bq = BigInt(d.Bs), X0 = BigInt(d.x0), Y0 = BigInt(d.y0), Z0 = BigInt(d.z0), nx = d.nx, ny = d.ny, nz = d.nz, fl = new Uint8Array(nx * ny * nz), pq = BigInt(p), pq2 = pq * pq,
-        prq = LIB.primerosN(d.j), nmq = prq.length, hiq = Lq + X0 + BigInt(nx - 1) + Bq * (Y0 + BigInt(ny - 1)) + Bq * Bq * (Z0 + BigInt(nz - 1)), sq = Number(isq(hiq)), nd = sq > 1e6 || (sq > 1e4 && (sq / Math.log(sq)) * 8 > d.memBytes), o = 0, yy, zz, lo, c, m, rp, rs, f, a, co, n0, l2;
+        prq = LIB.primerosN(d.j), nmq = prq.length, hiq = Lq + X0 + BigInt(nx - 1) + Bq * (Y0 + BigInt(ny - 1)) + Bq * Bq * (Z0 + BigInt(nz - 1)), sq = Number(isq(hiq)), nd = !self.TTAC_CAS || !self.TTAC_CAS.baseCabe(sq, d.memBytes), o = 0, yy, zz, lo, c, m, rp, rs, f, a, co, n0, l2;
       for (zz = 0; zz < nz; zz++) for (yy = 0; yy < ny; yy++) {
         lo = Lq + X0 + Bq * (Y0 + BigInt(yy)) + Bq * Bq * (Z0 + BigInt(zz)); c = nd ? null : LIB.ventana(lo, nx); m = LIB.marcaMenores(lo, nx, pq); rp = Number(lo % pq); rs = prq.map(function (q) { return Number(lo % BigInt(q)); });
         n0 = lo >= pq2 ? 0 : (pq2 - lo > BigInt(nx) ? nx : Number(pq2 - lo)); l2 = lo >= 2n ? 0 : Number(2n - lo);
@@ -91,14 +107,18 @@
     function part(i, B, G) { return Math.floor(i * B / G); }
     function cellOf(x, B, G) { var i = Math.floor(((x + 1) * G - 1) / B); if (i < 0) i = 0; if (i > G - 1) i = G - 1; while (part(i, B, G) > x) i--; while (part(i + 1, B, G) <= x) i++; return i; }
     var vol = new Float64Array(N); for (z = 0; z < G; z++) for (y = 0; y < G; y++) for (x = 0; x < G; x++) vol[x + G * (y + G * z)] = (part(x + 1, B, G) - part(x, B, G)) * (part(y + 1, B, G) - part(y, B, G)) * (part(z + 1, B, G) - part(z, B, G));
-    var fMult = new Float64Array(N), fFam = new Float64Array(N), fPr = new Float64Array(N), fCo = new Float64Array(N), cx = B <= 4000000 ? new Uint16Array(B) : null;   /* recuentos exactos (Float64) */
+    var fMult = new Float64Array(N), fFam = new Float64Array(N), fPr = new Float64Array(N), fCo = new Float64Array(N), cx = d.conIndice === false ? null : new Uint16Array(B);   /* recuentos exactos (Float64) */
     if (cx) for (i = 0; i < B; i++) cx[i] = cellOf(i, B, G);
     function fin(extra) { var o = { fMult: new Float32Array(N), fFam: new Float32Array(N), fPr: new Float32Array(N), fCo: new Float32Array(N), nPr: fPr, ms: Date.now() - t0 }, e;   /* fracciones por celda + recuento exacto de primos */
       for (k = 0; k < N; k++) { var v = vol[k] || 1; o.fMult[k] = fMult[k] / v; o.fFam[k] = fFam[k] / v; o.fPr[k] = fPr[k] / v; o.fCo[k] = fCo[k] / v; } for (e in extra) o[e] = extra[e]; return o; }
-    if (d.kind === 'win') {                         /* recorrido por ventanas: memoria constante, dominio sin cota (L, K en BigInt serializado como texto) */
-      var Lb = BigInt(d.L), Kb = BigInt(d.K), Wn = LIB.WIN, cxf = B <= 4000000 ? function (v) { return cx[v]; } : function (v) { return cellOf(v, B, G); }, pr2 = LIB.primerosN(d.j), nm2 = pr2.length, sb = Number((function (n) { var x = BigInt(Math.floor(Math.sqrt(Number(n)))); while (x * x > n) x--; while ((x + 1n) * (x + 1n) <= n) x++; return x; })(Lb + Kb)), prND = sb > 1e4 && (sb / Math.log(sb)) * 8 > d.memBytes, s0, w, lo, c, m, xx2, yy2, zz2, rp2, rs2, i2, a3, co2, cell2, n2, pb = BigInt(p), ps2 = pb * pb, Bb = BigInt(B);
-      for (s0 = 0n; s0 < Kb; s0 += BigInt(Wn)) {
-        w = Number(Kb - s0 < BigInt(Wn) ? Kb - s0 : BigInt(Wn)); lo = Lb + s0; c = prND ? null : LIB.ventana(lo, w); m = LIB.marcaMenores(lo, w, pb);
+    if (d.kind === 'win') {                         /* recorrido por ventanas (T-CAS): R_{k+1} = R_k + C_k; estado congelado = acumuladores por celda + posición s0; dominio sin cota (L, K en BigInt serializado como texto) */
+      var Lb = BigInt(d.L), Kb = BigInt(d.K), Wn = d.wn > 0 ? d.wn : 0, tS = Date.now(), cxf = cx ? function (v) { return cx[v]; } : function (v) { return cellOf(v, B, G); }, pr2 = LIB.primerosN(d.j), nm2 = pr2.length, sb = Number((function (n) { var x = BigInt(Math.floor(Math.sqrt(Number(n)))); while (x * x > n) x--; while ((x + 1n) * (x + 1n) <= n) x++; return x; })(Lb + Kb)), prND = !!d.prND, s0 = d.s0 ? BigInt(d.s0) : 0n, w, lo, c, m, xx2, yy2, zz2, rp2, rs2, i2, a3, co2, cell2, n2, pb = BigInt(p), ps2 = pb * pb, Bb = BigInt(B), sus = null;
+      if (d.accMult) { fMult = d.accMult; fFam = d.accFam; fPr = d.accPr; fCo = d.accCo; }   /* estado congelado de la etapa anterior */
+      if (!(Wn >= 1)) throw new Error('T-CAS: capacidad activa nula (la etapa no puede ejecutarse con los recursos concedidos)');
+      while (s0 < Kb) {
+        w = Number(Kb - s0 < BigInt(Wn) ? Kb - s0 : BigInt(Wn));
+        try { lo = Lb + s0; c = prND ? null : LIB.ventana(lo, w); m = LIB.marcaMenores(lo, w, pb); }
+        catch (er) { if (er instanceof RangeError && w > 1) { Wn = Math.ceil(w / 2); continue; } throw er; }   /* recurso físico agotado: la etapa se reduce, el dominio no */
         xx2 = Number(s0 % Bb); yy2 = Number((s0 / Bb) % Bb); zz2 = Number(s0 / (Bb * Bb)); rp2 = Number(lo % pb); rs2 = pr2.map(function (q) { return Number(lo % BigInt(q)); });
         for (i2 = 0; i2 < w; i2++) {
           cell2 = cxf(xx2) + G * (cxf(yy2) + G * cxf(zz2));
@@ -108,8 +128,11 @@
           if (co2) fCo[cell2]++;
           if (++rp2 === p) rp2 = 0; if (++xx2 === B) { xx2 = 0; if (++yy2 === B) { yy2 = 0; zz2++; } }
         }
+        s0 += BigInt(w);
+        if (d.tMax > 0 && s0 < Kb && Date.now() - tS >= d.tMax) { sus = s0; break; }   /* presupuesto de proceso de la etapa agotado: se congela y se continúa después */
       }
-      return fin({ spf: null, prND: prND, sb: sb });
+      if (sus !== null) return { done: false, next: String(sus), accMult: fMult, accFam: fFam, accPr: fPr, accCo: fCo, prND: prND, sb: sb, wn: Wn, ms: Date.now() - tS };
+      return fin({ spf: null, prND: prND, sb: sb, done: true, wn: Wn });
     }
     if (d.kind === 'rows') {
       var xs = new Array(G + 1); for (i = 0; i <= G; i++) xs[i] = part(i, B, G);
@@ -117,8 +140,8 @@
         for (i = 0; i < G; i++) { var c0 = xs[i], c1 = xs[i + 1]; fMult[i + G * (cy + G * cz)] += Math.floor((c1 - 1 - t) / p) - Math.floor((c0 - 1 - t) / p); } } }
       return fin({ spf: null });
     }
-    var Ln = d.L, bp = [], cc = new Uint8Array(1000001), a, q, s, st0, spf = new Uint32Array(K);
-    for (i = 2; i <= 1000000; i++) { if (!cc[i]) { bp.push(i); for (var jj = i * i; jj <= 1000000; jj += i) cc[jj] = 1; } }
+    var Ln = d.L, bp = [], blim = Math.max(1000, Math.ceil(Math.sqrt(Ln + K)) + 1), cc = new Uint8Array(blim + 1), a, q, s, st0, spf = new Uint32Array(K);   /* primos base hasta ⌈√(L+K)⌉ (suficiente por T-NNM: el menor factor de un compuesto n es ≤ √n) */
+    for (i = 2; i <= blim; i++) { if (!cc[i]) { bp.push(i); for (var jj = i * i; jj <= blim; jj += i) cc[jj] = 1; } }
     for (a = 0; a < bp.length; a++) { q = bp[a]; if (q * q > Ln + K - 1) break; st0 = Math.max(q * q, Math.ceil(Ln / q) * q); for (s = st0; s < Ln + K; s += q) if (!spf[s - Ln]) spf[s - Ln] = q; }
     var pr = bp.slice(0, d.j), nm = pr.length, rs = pr.map(function (q) { return Ln % q; }), rp = Ln % p, xx = 0, yy = 0, zz = 0, cell, n, co, a2;
     for (i = 0; i < K; i++) {
@@ -138,7 +161,7 @@
   function ttGetWorker() {
     if (worker || workerFail) return worker;
     try {
-      var src = document.getElementById('ttac-motor').textContent + '\nvar BIG = ' + JSON.stringify(BIG) + ';\nvar LIB = (' + expLib.toString() + ')(self.TTAC, BIG);\nvar scanJob = ' + scanJob.toString() +
+      var src = document.getElementById('ttac-motor').textContent + '\n' + ((document.getElementById('ttac-cas') || {}).textContent || '') + '\nvar BIG = ' + JSON.stringify(BIG) + ';\nvar LIB = (' + expLib.toString() + ')(self.TTAC, BIG);\nvar scanJob = ' + scanJob.toString() +
         ';\nself.onmessage = function (e) { var d = e.data, r, tr = []; try { if (d.t === "exp") r = LIB.EXPS[d.i].run(d.P); else { r = scanJob(d); Object.keys(r).forEach(function (k) { if (r[k] && r[k].buffer instanceof ArrayBuffer && tr.indexOf(r[k].buffer) < 0) tr.push(r[k].buffer); }); } self.postMessage({ id: d.id, r: r }, tr); } catch (x) { self.postMessage({ id: d.id, err: String(x && x.message || x) }); } };';
       workerURL = URL.createObjectURL(new Blob([src], { type: 'text/javascript' })); worker = new Worker(workerURL);
       worker.onmessage = function (e) { var d = e.data, cb = jobs[d.id]; if (cb) { delete jobs[d.id]; cb(d); } };
@@ -152,6 +175,7 @@
     if (!w) { setTimeout(function () { var d; try { d = { id: id, r: msg.t === 'exp' ? EXPS[msg.i].run(msg.P) : scanJob(msg) }; } catch (x) { d = { id: id, err: String(x.message || x) }; } cb(d); }, 10); return id; }
     jobs[id] = cb; w.postMessage(msg); return id;
   }
+  /* Segunda INSTANCIA del mismo Worker (misma fuente Blob, mismo motor T-TAC/T-RACI/T-REIM; no es otra autoridad matemática): se mantiene separada solo para poder cancelarse (cancelRef) sin interrumpir el recorrido del dominio. */
   var refW = null, refJobs = {}, refURL = null;
   function ttRunRef(msg, cb) {   /* refinamiento en un Worker propio: no espera al recorrido completo del dominio */
     if (!refW) { try { ttGetWorker(); if (!workerURL) throw new Error('sin Worker'); refURL = workerURL; refW = new Worker(refURL); refW.onmessage = function (e) { var d = e.data, f = refJobs[d.id]; if (f) { delete refJobs[d.id]; f(d); } }; } catch (x) { refW = null; } }
@@ -163,7 +187,7 @@
 
   function recompute() {
     if (wired && $('view-tor').classList.contains('hidden')) { pendingRecalc = true; return; }   /* pestaña oculta: no se lanza ningún cálculo; se hará al volver */
-    var t0 = performance.now(), my = ++tok; M.notes = []; cancelJobs();      /* cualquier cálculo anterior queda obsoleto */
+    var t0 = performance.now(), my = ++tok; M.notes = []; refreshBIG(); cancelJobs();      /* cualquier cálculo anterior queda obsoleto */
     var Lraw = ($('tt-L').value || '1').trim(), Braw = ($('tt-B').value || '').trim(), praw = ($('tt-p').value || '').trim();
     if (!/^[0-9]+$/.test(Lraw)) { return err(Lg('L debe ser un entero no negativo.', 'L must be a non-negative integer.')); }
     if (!/^[0-9]+$/.test(Braw) || BigInt(Braw) < 1n) { return err(Lg('B debe ser un entero positivo (la arista del cubo; B³ posiciones).', 'B must be a positive integer (the cube edge; B³ positions).')); }
@@ -200,14 +224,18 @@
     }
     var meet = null; if (!M.indiv) { meet = new Uint8Array(G * G); for (y = 0; y < G; y++) for (x = 0; x < G; x++) meet[x + G * y] = (aLo[x] <= aHi[y] && aLo[y] <= aHi[x]) ? 1 : 0; }   /* diagonales: los intervalos se cortan */
     var low = {}; if (M.L < 2n) { for (var lv = M.L; lv < 2n && lv - M.L < M.K; lv++) { var lc = TT.inv(M.L, Bb, lv), lk = cellOfB(lc.x, G) + G * (cellOfB(lc.y, G) + G * cellOfB(lc.z, G)); low[lk] = (low[lk] || 0) + 1; } }   /* posiciones con n < 2 */
-    var Umax = M.L + M.K - 1n, canSieve = M.K <= BIG.SIEVEMAX && Umax <= BIG.NUMMAX, job = null;
-    var scanEst = Number(M.K) * (REP.scanNs || 100) / 1e6; M.scanSkip = false;
-    if (!canSieve && scanEst > U.scanMs) { M.scanSkip = true; M.notes.push(Lg('Recorrido completo del dominio no ejecutado: B³ = ' + fmtB(M.K) + ' enteros ≈ ' + fmtB(BigInt(Math.round(Math.min(scanEst / 1000, 9e15)))) + ' s estimados (' + Math.round(REP.scanNs || 100) + ' ns/entero) > presupuesto de proceso ' + Math.round(U.scanMs / 1000) + ' s. Las regiones se muestran sin densidad (gris, nunca verde); al acercar, los enteros visibles se refinan con sus coordenadas exactas y su clase individual (criba hasta 10^12; por encima, auditor del repositorio).', 'Full domain traversal not run: B³ = ' + fmtB(M.K) + ' integers ≈ ' + fmtB(BigInt(Math.round(Math.min(scanEst / 1000, 9e15)))) + ' s estimated (' + Math.round(REP.scanNs || 100) + ' ns/integer) > processing budget ' + Math.round(U.scanMs / 1000) + ' s. Regions are shown without density (grey, never green); zooming in refines the visible integers with exact coordinates and individual class (sieve up to 10^12; above, the repository auditor).')); }
-    else if (canSieve) job = { t: 'scan', kind: 'sieve', L: Number(M.L), B: B, G: G, p: p, j: M.j, K: Number(M.K) };
-    else if (Bb >= TWO53) M.scanSkip = true, M.notes.push(Lg('B ≥ 2^53: el recorrido completo del dominio (B³ pasos) excede el presupuesto de proceso; la clasificación individual se obtiene por refinamiento exacto de la región visible al acercar.', 'B ≥ 2^53: the full domain traversal (B³ steps) exceeds the processing budget; individual classification is obtained by exact refinement of the visible region when zooming in.'));
+    var Umax = M.L + M.K - 1n, canSieve = M.K <= BIG.SIEVEMAX && admiteNumber(Umax), job = null;
+    M.scanSkip = false;
+    if (canSieve) job = { t: 'scan', kind: 'sieve', L: Number(M.L), B: B, G: G, p: p, j: M.j, K: Number(M.K) };
+    else if (!admiteNumber(Bb)) M.scanSkip = true, M.notes.push(Lg('B ≥ 2^53: el recorrido completo del dominio (B³ pasos) excede el presupuesto de proceso; la clasificación individual se obtiene por refinamiento exacto de la región visible al acercar.', 'B ≥ 2^53: the full domain traversal (B³ steps) exceeds the processing budget; individual classification is obtained by exact refinement of the visible region when zooming in.'));
     else {
-      job = { t: 'scan', kind: 'win', L: String(M.L), K: String(M.K), B: B, G: G, p: p, j: M.j, memBytes: ((typeof navigator !== 'undefined' && navigator.deviceMemory) || 4) * 1073741824 / 8 };
-      M.notes.push(Lg('Recorrido del dominio por ventanas de memoria constante (tamiz segmentado exacto); el tiempo crece con B³ y se puede interrumpir cambiando los parámetros.', 'Domain traversal by constant-memory windows (exact segmented sieve); time grows with B³ and can be interrupted by changing the parameters.'));
+      var cap = CAS ? CAS.plan(M.K, B, G, N, Umax) : { wn: 0, ret: 0, etapas: null }, key = [M.L, M.K, B, G, p, M.j].join('|'), rs0 = FRZ && FRZ.key === key ? FRZ : null; M.cap = cap;
+      if (cap.wn < 1) { M.scanSkip = true; M.notes.push(Lg('' + (CAS ? '' : 'T-CAS no disponible (ttac_cas.js). ') + 'Capacidad activa nula en este momento: el estado a retener (' + Math.round(cap.ret) + ' B) no deja memoria para una etapa. Es una condición física del dispositivo, no del dominio; libere recursos o reduzca G.', '' + (CAS ? '' : 'T-CAS not available (ttac_cas.js). ') + 'No active capacity at the moment: the state to retain (' + Math.round(cap.ret) + ' B) leaves no memory for a stage. This is a physical condition of the device, not of the domain; free resources or reduce G.')); }
+      else {
+        job = { t: 'scan', kind: 'win', L: String(M.L), K: String(M.K), B: B, G: G, p: p, j: M.j, memBytes: cap.mproc, prND: cap.prND, conIndice: cap.conIndice, wn: cap.wn, tMax: U.scanMs, s0: rs0 ? rs0.next : '0' };
+        if (rs0) { job.accMult = rs0.acc.fMult; job.accFam = rs0.acc.fFam; job.accPr = rs0.acc.fPr; job.accCo = rs0.acc.fCo; }
+        M.notes.push(Lg('Recorrido del dominio por etapas (T-CAS): ' + (rs0 ? 'se reanuda desde el estado congelado (entero ' + rs0.next + ' de ' + M.K + '); ' : '') + 'capacidad activa ≈ ' + fmtB(BigInt(cap.wn)) + ' enteros por etapa, estado retenido ≈ ' + Math.round(cap.ret) + ' B (estimaciones, no disponibilidad garantizada), etapas ≈ ' + fmtB(cap.etapas) + '. Si el presupuesto de proceso (' + Math.round(U.scanMs / 1000) + ' s) se agota, el estado se congela y se reanuda al recalcular con los mismos parámetros.', 'Domain traversal by stages (T-CAS): ' + (rs0 ? 'resuming from the frozen state (integer ' + rs0.next + ' of ' + M.K + '); ' : '') + 'active capacity ≈ ' + fmtB(BigInt(cap.wn)) + ' integers per stage, retained state ≈ ' + Math.round(cap.ret) + ' B (estimates, not guaranteed availability), stages ≈ ' + fmtB(cap.etapas) + '. If the processing budget (' + Math.round(U.scanMs / 1000) + ' s) runs out, the state is frozen and resumes on recomputing with the same parameters.'));
+      }
     }
     C = { cx: cx, cy: cy, cz: cz, sz: sz, fMult: fMult, fFam: fFam, fPr: fPr, fCo: fCo, nPr: null, bnd: bnd, lay: layLo, layLo: layLo, layHi: layHi, ix: ix, iy: iy, iz: iz, G: G, N: N, B: B, aLo: aLo, aHi: aHi, vAx: vAx, inA: inA, meet: meet, low: low, refMask: null,
       dx: null, dy: null, dz: null, vis: null, nvis: 0, rgba: null, wts: null, wPr: null, tx: null, ty: null, tz: null };
@@ -218,7 +246,12 @@
     ttRunJob(job, function (d) {
       if (my !== tok) return;                       /* resultado obsoleto: descartado */
       if (d.err) { M.notes.push('Worker: ' + d.err); stat(''); return; }
-      var R = d.r; M.multOK = true; C.prND = !!R.prND; REP.scans++; if (Number(M.K) >= 1e6) REP.scanNs = R.ms * 1e6 / Number(M.K); C.nPr = R.nPr || null; if (R.prND) M.notes.push(Lg('Primalidad por tamiz no disponible para este dominio: requiere primos base hasta √U = ' + R.sb + ' y su lista excede la memoria asignada. Múltiplos, familia T-PART y residuos coprimos son exactos; la clasificación de primos la aportan los certificados verificados.', 'Sieve-based primality not available for this domain: it requires base primes up to √U = ' + R.sb + ' and their list exceeds the allotted memory. Multiples, T-PART family and coprime residues are exact; prime classification is provided by verified certificates.')); C.fMult = R.fMult; C.fFam = R.fFam; C.fPr = R.fPr; C.fCo = R.fCo;
+      var R = d.r;
+      if (R.done === false) {   /* etapa suspendida por presupuesto de proceso: estado congelado, regiones sin densidad (nunca densidad parcial como si fuese exacta) */
+        FRZ = { key: [M.L, M.K, B, G, p, M.j].join('|'), next: R.next, acc: { fMult: R.accMult, fFam: R.accFam, fPr: R.accPr, fCo: R.accCo } }; M.scanSkip = true;
+        M.notes.push(Lg('Recorrido suspendido en el entero ' + R.next + ' de ' + M.K + ' (estado congelado). Esto es agotamiento del presupuesto de proceso, no imposibilidad matemática: al recalcular con los mismos parámetros continúa desde ahí. Las regiones se muestran sin densidad hasta completar el dominio.', 'Traversal suspended at integer ' + R.next + ' of ' + M.K + ' (state frozen). This is exhaustion of the processing budget, not mathematical impossibility: recomputing with the same parameters continues from there. Regions are shown without density until the domain is complete.'));
+        stat(' · ' + Lg('etapa suspendida: ', 'stage suspended: ') + R.ms + ' ms'); return; }
+      FRZ = null; M.multOK = true; C.prND = !!R.prND; REP.scans++; if (Number(M.K) >= 1e6) REP.scanNs = R.ms * 1e6 / Number(M.K); C.nPr = R.nPr || null; if (R.prND) M.notes.push(Lg('Primalidad por tamiz no disponible para este dominio: requiere primos base hasta √U = ' + R.sb + ' y su lista excede la memoria asignada. Múltiplos, familia T-PART y residuos coprimos son exactos; la clasificación de primos la aportan los certificados verificados.', 'Sieve-based primality not available for this domain: it requires base primes up to √U = ' + R.sb + ' and their list exceeds the allotted memory. Multiples, T-PART family and coprime residues are exact; prime classification is provided by verified certificates.')); C.fMult = R.fMult; C.fFam = R.fFam; C.fPr = R.fPr; C.fCo = R.fCo;
       if (R.spf) { M.sieve = { spf: R.spf, L: job.L, K: job.K }; M.scan = true; }
       buildVis(); colorize(); buildTorus(); infoPanel(); selInfo(); glUpload(); V.dirty = true; request(); stat(' · ' + Lg('recorrido del dominio en Worker: ', 'domain scan in Worker: ') + R.ms + ' ms'); certAuto();
     });
@@ -302,7 +335,7 @@
 
   /* ===== Refinamiento adaptativo de la región visible (vista regional): los enteros de la caja visible se clasifican UNA vez (Worker propio,
      tamiz segmentado exacto) y sustituyen a sus regiones; las cajas se conservan en caché y se reutilizan al girar, desplazar o acercar. ===== */
-  var REF = { on: false, key: '', pend: '', cache: [], n: 0, nx: 0, ny: 0, nz: 0, x0: 0n, y0: 0n, z0: 0n, c: null, flags: null, prND: false, px: null, py: null, pz: null, tx: null, ty: null, tz: null, wts: null, wPr: null, rgba: null, vis: null, nvis: 0, timer: 0, ms: 0 };
+  var REF = { on: false, key: '', pend: '', cache: [], n: 0, nx: 0, ny: 0, nz: 0, x0: 0n, y0: 0n, z0: 0n, c: null, flags: null, prND: false, axes: null, org: [0, 0, 0], orgT: [0, 0, 0], tx: null, ty: null, tz: null, wts: null, wPr: null, rgba: null, vis: null, nvis: 0, timer: 0, ms: 0 };
   function refRequest(c) {   /* c = [ix0, ix1, iy0, iy1, iz0, iz1] índices gráficos visibles (inclusive) */
     var key = c.join(','); if (REF.on && REF.key === key) { REP.refHits++; return; } if (REF.pend === key) return;
     var hit = null; REF.cache.forEach(function (e) { if (e.key === key) hit = e; }); if (hit) { REP.refHits++; refApply(hit); return; }
@@ -313,7 +346,7 @@
   function refRequestBox(key, c, X0, Y0, Z0, nx, ny, nz) {
     if (REF.on && REF.key === key) { REP.refHits++; return true; } if (REF.pend === key) return true;
     var hit = null; REF.cache.forEach(function (e) { if (e.key === key) hit = e; }); if (hit) { REP.refHits++; refApply(hit); return true; }
-    clearTimeout(REF.timer); REF.pend = key; var my = tok, job = { t: 'scan', kind: 'box', L: String(M.L), Bs: String(M.B), p: Number(M.p), j: M.j, x0: String(X0), y0: String(Y0), z0: String(Z0), nx: Number(nx), ny: Number(ny), nz: Number(nz), memBytes: memDev() * 1073741824 / 8 };   /* parámetros fijados en la petición */
+    clearTimeout(REF.timer); REF.pend = key; var my = tok, job = { t: 'scan', kind: 'box', L: String(M.L), Bs: String(M.B), p: Number(M.p), j: M.j, x0: String(X0), y0: String(Y0), z0: String(Z0), nx: Number(nx), ny: Number(ny), nz: Number(nz), memBytes: CAS ? CAS.proceso() : 0 };   /* parámetros fijados en la petición */
     REF.timer = setTimeout(function () { if (my !== tok) return; REP.refJobs++;
       ttRunRef(job, function (d) {
         if (my !== tok || REF.pend !== key) return; REF.pend = ''; if (d.err) { M.notes.push('Worker (refinamiento): ' + d.err); return; }
@@ -321,7 +354,7 @@
         REF.cache.unshift(e); if (REF.cache.length > 4) REF.cache.pop(); refApply(e); refAudit(e, my); }); }, 140);
     return true;
   }
-  /* clase individual de los enteros refinados que exceden la criba (n > 10^12): motor existente del auditor, entero a entero, vía el adaptador */
+  /* clase individual de los enteros refinados que exceden la criba (n no admitido por T-CAS-6): motor existente del auditor, entero a entero, vía el adaptador */
   function refAudit(e, my) {
     var ad = AD(); if (!e.prND || !ad || !ad.verificarNumero || !ad.capacidades().numero) return;
     var n = e.nx * e.ny * e.nz, i = 0, act = 0, t0 = performance.now(), done = 0;
@@ -351,21 +384,26 @@
     var big = M.B, t = [0n, 0n, 0n], lo = [0n, 0n, 0n], nn = [side, side, side];
     for (i = 0; i < 3; i++) { var wv = Math.max(-1, Math.min(1, w0[i] + zin * dr[i])), tv = tgt ? [tgt.x, tgt.y, tgt.z][i] : BigInt(Math.floor((wv + 1) / 2 * Bn)); if (tv < 0n) tv = 0n; if (tv > big - 1n) tv = big - 1n; t[i] = tv; }
     ax = 0; for (i = 1; i < 3; i++) if (Math.abs(m[6 + i]) > Math.abs(m[6 + ax])) ax = i;                              /* eje más alineado con la profundidad de la vista */
-    var dep = cap / (side * side); if (dep > side) dep = side; var ext = AD() && AD().capacidades && AD().capacidades().numero; if (TT.dir(M.L, M.B, t[0], t[1], t[2]) > BIG.NUMMAX && dep > 2n) dep = ext ? 2n : side < dep ? side : dep; if (dep < 1n) dep = 1n; nn[ax] = dep;
+    var dep = cap / (side * side); if (dep > side) dep = side; var ext = AD() && AD().capacidades && AD().capacidades().numero; if (!admiteNumber(TT.dir(M.L, M.B, t[0], t[1], t[2])) && dep > 2n) dep = ext ? 2n : side < dep ? side : dep; if (dep < 1n) dep = 1n; nn[ax] = dep;
     for (i = 0; i < 3; i++) { if (i === ax) lo[i] = m[6 + i] > 0 ? t[i] : t[i] - dep + 1n; else lo[i] = t[i] - side / 2n; if (lo[i] < 0n) lo[i] = 0n; if (lo[i] + nn[i] > big) lo[i] = big - nn[i]; if (lo[i] < 0n) { lo[i] = 0n; nn[i] = big; } }
     var G = C.G, c = [cellOfB(lo[0], G), cellOfB(lo[0] + nn[0] - 1n, G), cellOfB(lo[1], G), cellOfB(lo[1] + nn[1] - 1n, G), cellOfB(lo[2], G), cellOfB(lo[2] + nn[2] - 1n, G)];
     return refRequestBox('a:' + lo.join(',') + ':' + nn.join(','), c, lo[0], lo[1], lo[2], nn[0], nn[1], nn[2]);
   }
-  function refApply(e) {
-    var nx = e.nx, ny = e.ny, nz = e.nz, n = nx * ny * nz, Bn = Number(M.B), px = new Float64Array(n), py = new Float64Array(n), pz = new Float64Array(n), tx = new Float64Array(n), ty = new Float64Array(n), tz = new Float64Array(n), T = [tx, ty, tz];
+  function refApply(e) {   /* coordenadas RELATIVAS al primer entero de la caja (Δx = x − x₀ exacto): sin sumas absolutas en coma flotante; el origen absoluto se guarda aparte */
+    var nx = e.nx, ny = e.ny, nz = e.nz, n = nx * ny * nz, Bn = Number(M.B), tx = new Float32Array(n), ty = new Float32Array(n), tz = new Float32Array(n);
     var bx = phiB(e.x0, M.B), by = phiB(e.y0, M.B), bz = phiB(e.z0, M.B), fx0 = fracB(e.x0, M.B), fy0 = fracB(e.y0, M.B), fz0 = fracB(e.z0, M.B) - 0.5 / Bn, i, x, y, z, o = 0;
-    for (z = 0; z < nz; z++) for (y = 0; y < ny; y++) for (x = 0; x < nx; x++, o++) {
-      px[o] = bx + 2 * x / Bn; py[o] = by + 2 * y / Bn; pz[o] = bz + 2 * z / Bn;                         /* Φ_B(x0 + i) = Φ_B(x0) + 2i/B */
-      torusFrac(fx0 + x / Bn, (fy0 + y / Bn) / Bn + fz0 + z / Bn, T, o); }                               /* u = x, v = y + B·z */
+    var th0 = 2 * Math.PI * fx0, ph0 = 2 * Math.PI * (fy0 / Bn + fz0), c0 = Math.cos(th0), s0 = Math.sin(th0), cp0 = Math.cos(ph0), sp0 = Math.sin(ph0), w0 = 2.1 + 0.55 * cp0, K2 = 2 * Math.PI / Bn;
+    var T0 = [[0], [0], [0]]; torusFrac(fx0, fy0 / Bn + fz0, T0, 0);
+    var ax = new Float64Array(nx), ay = new Float64Array(ny), az = new Float64Array(nz), de = new Float64Array(nx), sd = new Float64Array(nx), sh = new Float64Array(nx);
+    for (x = 0; x < nx; x++) { ax[x] = 2 * x / Bn; de[x] = K2 * x; sd[x] = Math.sin(de[x]); sh[x] = Math.sin(de[x] / 2); }   /* Φ_B(x0 + i) − Φ_B(x0) = 2i/B ; δ = 2πx/B */
+    for (y = 0; y < ny; y++) ay[y] = 2 * y / Bn; for (z = 0; z < nz; z++) az[z] = 2 * z / Bn;
+    for (z = 0; z < nz; z++) for (y = 0; y < ny; y++) { var ep = K2 * (y / Bn + z), se = Math.sin(ep), sh2 = Math.sin(ep / 2), dcp = -2 * cp0 * sh2 * sh2 - sp0 * se, dsp = -2 * sp0 * sh2 * sh2 + cp0 * se, cph = cp0 + dcp, dw = 0.55 * dcp, dy = 0.55 * dsp;
+      for (x = 0; x < nx; x++, o++) { var dcx = -2 * c0 * sh[x] * sh[x] - s0 * sd[x], dsx = -2 * s0 * sh[x] * sh[x] + c0 * sd[x], cth = c0 + dcx, sth = s0 + dsx;   /* diferencias trigonométricas exactas (ángulo doble), sin restar valores absolutos */
+        tx[o] = dw * cth + w0 * dcx; ty[o] = dy; tz[o] = dw * sth + w0 * dsx; } }
     var msk = new Uint8Array(C.N), G = C.G, c = e.c, a, b, k2;
     for (z = c[4]; z <= c[5]; z++) for (b = c[2]; b <= c[3]; b++) for (a = c[0]; a <= c[1]; a++) msk[a + G * (b + G * z)] = 1;
     C.refMask = msk; REF.on = true; REF.key = e.key; REF.c = c; REF.x0 = e.x0; REF.y0 = e.y0; REF.z0 = e.z0; REF.nx = nx; REF.ny = ny; REF.nz = nz; REF.n = n; REF.flags = e.flags; REF.prND = e.prND; REF.ms = e.ms;
-    REF.px = px; REF.py = py; REF.pz = pz; REF.tx = tx; REF.ty = ty; REF.tz = tz;
+    REF.axes = { nx: nx, ny: ny, ax: ax, ay: ay, az: az }; REF.org = [bx, by, bz]; REF.orgT = [T0[0][0], T0[1][0], T0[2][0]]; REF.tx = tx; REF.ty = ty; REF.tz = tz;
     buildVis(); refColor(); GL.pixDirty = true; V.dirty = true; request(); selInfo();
   }
   function refAxis(t0, m, B) { var o = { b: new Uint8Array(m), i: new Uint8Array(m), d: new Float64Array(m), t: [] }, i, t, e, B1 = B - 1n; for (i = 0; i < m; i++) { t = t0 + BigInt(i); o.t.push(t); o.b[i] = (t === 0n || t === B1) ? 1 : 0; o.i[i] = (t >= 1n && t <= B - 2n) ? 1 : 0; e = 2n * t - B1; if (e < 0n) e = -e; o.d[i] = Number(e) / 2; } return o; }
@@ -407,7 +445,7 @@
     var kd = gKind(g), k = gBase(g);
     if (kd === 'c') return [C.cx[k] + C.dx[k] * sep, C.cy[k] + C.dy[k] * sep, C.cz[k] + C.dz[k] * sep];
     if (kd === 't') return [C.tx[k], C.ty[k], C.tz[k]];
-    if (kd === 'rc') return [REF.px[k], REF.py[k], REF.pz[k]];
+    if (kd === 'rc') { var qa = qpos({ axes: REF.axes }, k); return [qa[0], qa[1], qa[2]]; }
     return [REF.tx[k], REF.ty[k], REF.tz[k]];
   }
   function refIndexOf(n) { if (!REF.on || !TT.enDominio(M.L, M.B, n)) return -1; var c = TT.inv(M.L, M.B, n), dx = c.x - REF.x0, dy = c.y - REF.y0, dz = c.z - REF.z0; if (dx < 0n || dy < 0n || dz < 0n || dx >= BigInt(REF.nx) || dy >= BigInt(REF.ny) || dz >= BigInt(REF.nz)) return -1; return Number(dx) + REF.nx * (Number(dy) + REF.ny * Number(dz)); }
@@ -431,10 +469,10 @@
   var TOR = { gen: [], dom: null, coll: [], src: '', nota: '' };
   function isPts() { return U.torKind === 'gen' || U.torKind === 'lab' || U.torKind === 'uis' || U.torKind === 'prim'; }
   function AD() { return window.TTAC_ADAPTADOR || null; }
-  function LIMLAB() { var a = AD(); return a && a.limiteLab ? a.limiteLab() : 5000000; }
+  function LIMLAB() { var a = AD(); return a && a.limiteLab ? a.limiteLab() : 0; }   /* 0 = el motor del Laboratorio no está disponible en esta interfaz: sin contraste, sin cota inventada */
   function buildTorus() {
-    var bp = basePrimes(), Ng = U.Ng, Ct = Math.max(2, U.Ct), Ht = Math.ceil(Ng / Ct), gen = [], i;
-    TOR.coll = []; TOR.src = Lg('primos base locales (criba ≤ 10^6)', 'local base primes (sieve ≤ 10^6)'); TOR.nota = '';
+    var Ng = U.Ng, bp = primerosBase(Ng), Ct = Math.max(2, U.Ct), Ht = Math.ceil(Ng / Ct), gen = [], i;
+    TOR.coll = []; TOR.src = Lg('primos base locales (criba ≤ ' + BASEN + ')', 'local base primes (sieve ≤ ' + BASEN + ')'); TOR.nota = '';
     if (U.torKind === 'gen') { for (i = 0; i < Ng; i++) gen.push({ q: bp[i], u: i % Ct, v: Math.floor(i / Ct) % Ht }); }
     else {                                   /* modalidades por residuo r = n mod (Ct·Ht), BigInt exacto; las colisiones se listan, no se ocultan */
       var Mt = BigInt(Ct) * BigInt(Ht), lista = [], ad = AD();
@@ -642,9 +680,10 @@
     GP.idf = g.createFramebuffer(); g.bindFramebuffer(g.FRAMEBUFFER, GP.idf); g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, GP.idTex, 0); g.framebufferTexture2D(g.FRAMEBUFFER, g.DEPTH_ATTACHMENT, g.TEXTURE_2D, GP.idDep, 0);
     st = g.checkFramebufferStatus(g.FRAMEBUFFER); g.bindFramebuffer(g.FRAMEBUFFER, null); if (st !== g.FRAMEBUFFER_COMPLETE) throw new Error('FBO id ' + st); GP.W = W; GP.H = H; GP.bytes = W * H * ((GP.f32 ? 16 : 8) + 4 + 4 + 4);
   }
+  var Z000 = [0, 0, 0];
   function glPixPack(q) {   /* posiciones relativas al origen del grupo (precisión para B grande), dirección de separación y pesos de clase */
     var g = GL.gl, b = GP.buf[q.key], n = q.n, d = new Float32Array(n * 10), i, k, o = 0, org = q.org, wa = q.w, wo, gid0 = q.gid;
-    for (i = 0; i < n; i++) { k = q.list ? q.list[i] : i; d[o++] = q.px[k] - org[0]; d[o++] = q.py[k] - org[1]; d[o++] = q.pz[k] - org[2];
+    for (i = 0; i < n; i++) { k = q.list ? q.list[i] : i; var pk = qpos(q, k), bs = q.base || Z000; d[o++] = pk[0] - (org[0] - bs[0]); d[o++] = pk[1] - (org[1] - bs[1]); d[o++] = pk[2] - (org[2] - bs[2]);
       if (q.dx) { d[o++] = q.dx[k]; d[o++] = q.dy[k]; d[o++] = q.dz[k]; } else { d[o++] = 0; d[o++] = 0; d[o++] = 0; }
       wo = 4 * k; d[o++] = wa[wo]; d[o++] = wa[wo + 1]; d[o++] = wa[wo + 2]; d[o++] = wa[wo + 3]; }
     var di = new Int32Array(n); for (i = 0; i < n; i++) di[i] = gid0 + (q.list ? q.list[i] : i);
@@ -709,7 +748,11 @@
     return [m00, m01, m02, m10, m11, m12, m20, m21, m22];
   }
   var DIST = 5.2;
-  function P3(m, x, y, z) { var X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z, f = Math.min(W, H) * 0.34 * V.zoom * DIST / (DIST + Z + 0.0001); return [W / 2 + V.px + X * f, H / 2 + V.py - Y * f, Z, f]; }
+  var QP = [0, 0, 0];
+  function qpos(q, k) { var A = q.axes; if (A) { QP[0] = A.ax[k % A.nx]; QP[1] = A.ay[((k / A.nx) | 0) % A.ny]; QP[2] = A.az[(k / (A.nx * A.ny)) | 0]; } else { QP[0] = q.px[k]; QP[1] = q.py[k]; QP[2] = q.pz[k]; } return QP; }
+  function orgOf(g) { var kd = gKind(g); return kd === 'rc' ? REF.org : kd === 'rt' ? REF.orgT : null; }
+  function P3(m, x, y, z, o) { if (o) { var ox_ = m[0] * o[0] + m[1] * o[1] + m[2] * o[2], oy_ = m[3] * o[0] + m[4] * o[1] + m[5] * o[2], oz_ = m[6] * o[0] + m[7] * o[1] + m[8] * o[2], X1 = m[0] * x + m[1] * y + m[2] * z + ox_, Y1 = m[3] * x + m[4] * y + m[5] * z + oy_, Z1 = m[6] * x + m[7] * y + m[8] * z + oz_, f1 = Math.min(W, H) * 0.34 * V.zoom * DIST / (DIST + Z1 + 0.0001); return [W / 2 + V.px + X1 * f1, H / 2 + V.py - Y1 * f1, Z1, f1]; }
+    var X = m[0] * x + m[1] * y + m[2] * z, Y = m[3] * x + m[4] * y + m[5] * z, Z = m[6] * x + m[7] * y + m[8] * z, f = Math.min(W, H) * 0.34 * V.zoom * DIST / (DIST + Z + 0.0001); return [W / 2 + V.px + X * f, H / 2 + V.py - Y * f, Z, f]; }
   /* ===== Método de píxeles del Laboratorio aplicado al cubo y al toroide (Canvas 2D) =====
      Mismo procedimiento que drawMap del Laboratorio (index.html): búfer persistente (_bf), ImageData del tamaño de la superficie W×H,
      escritura directa de cada elemento en sus píxeles, putImageData y drawImage sin suavizado; por debajo de 6 px, píxel; desde 6 px, celda.
@@ -723,9 +766,9 @@
   }
   function pxCap(n) { if (PX.cap < n) { PX.cap = n; PX.sx = new Float32Array(n); PX.sy = new Float32Array(n); PX.sd = new Float32Array(n); PX.sq = new Uint16Array(n); PX.gid = new Int32Array(n); PX.ge = new Float32Array(n); } }
   function pxProject(q, j) {   /* proyección (punto flotante) de cada elemento: centro, profundidad y lado en píxeles = ⌊tamaño·f⌋ (sin solape entre vecinos) */
-    var m = q.m, n = q.n, L = q.list, X = q.px, Y = q.py, Z = q.pz, D = q.dx, sp = q.sep, S = Math.min(W, H) * 0.34 * V.zoom * DIST, ox = W / 2 + V.px, oy = H / 2 + V.py, size = q.size, i, k, x, y, z, rz, f, qq, sx, sy;
-    for (i = 0; i < n; i++) { k = L ? L[i] : i; x = X[k]; y = Y[k]; z = Z[k]; if (D) { x += D[k] * sp; y += q.dy[k] * sp; z += q.dz[k] * sp; }
-      rz = m[6] * x + m[7] * y + m[8] * z; if (DIST + rz <= 0.0001) continue; f = S / (DIST + rz + 0.0001); sx = ox + (m[0] * x + m[1] * y + m[2] * z) * f; sy = oy - (m[3] * x + m[4] * y + m[5] * z) * f; qq = Math.floor(size * f); if (qq < 1) qq = 1;
+    var m = q.m, n = q.n, L = q.list, X = q.px, Y = q.py, Z = q.pz, D = q.dx, sp = q.sep, S = Math.min(W, H) * 0.34 * V.zoom * DIST, ox = W / 2 + V.px, oy = H / 2 + V.py, size = q.size, i, k, x, y, z, rz, f, qq, sx, sy, bq = q.base || Z000, vb = [m[0] * bq[0] + m[1] * bq[1] + m[2] * bq[2], m[3] * bq[0] + m[4] * bq[1] + m[5] * bq[2], m[6] * bq[0] + m[7] * bq[1] + m[8] * bq[2]];   /* origen de la caja proyectado una vez */
+    for (i = 0; i < n; i++) { k = L ? L[i] : i; if (q.axes) { var pa = qpos(q, k); x = pa[0]; y = pa[1]; z = pa[2]; } else { x = X[k]; y = Y[k]; z = Z[k]; } if (D) { x += D[k] * sp; y += q.dy[k] * sp; z += q.dz[k] * sp; }
+      rz = m[6] * x + m[7] * y + m[8] * z + vb[2]; if (DIST + rz <= 0.0001) continue; f = S / (DIST + rz + 0.0001); sx = ox + (m[0] * x + m[1] * y + m[2] * z + vb[0]) * f; sy = oy - (m[3] * x + m[4] * y + m[5] * z + vb[1]) * f; qq = Math.floor(size * f); if (qq < 1) qq = 1;
       if (sx + qq < 0 || sy + qq < 0 || sx - qq > W || sy - qq > H) continue;
       PX.sx[j] = sx; PX.sy[j] = sy; PX.sd[j] = rz; PX.sq[j] = qq > 65535 ? 65535 : qq; PX.gid[j] = q.gid + k; PX.ge[j] = q.eps; j++; }
     return j;
@@ -752,8 +795,8 @@
   function rgbaOf(g) { var kd = gKind(g), k = gBase(g), o = 4 * k, rg; if (kd === 'c') rg = C.rgba; else if (kd === 'rc') rg = REF.rgba; else { var t = new Float32Array(4); sqColor(kd === 't' ? C.wPr : REF.wPr, o, 'pr', t, Math.max(U.alpha, 0.75)); return t; } return [rg[o], rg[o + 1], rg[o + 2], rg[o + 3]]; }
   function sqCollect(q, cap, out) {   /* modo celda (≥ 6 px): elementos en pantalla; null si su número excede la capacidad de la superficie (W·H/36) */
     var m = q.m, n = q.n, L = q.list, i, k, x, y, z, s;
-    for (i = 0; i < n; i++) { k = L ? L[i] : i; x = q.px[k]; y = q.py[k]; z = q.pz[k]; if (q.dx) { x += q.dx[k] * q.sep; y += q.dy[k] * q.sep; z += q.dz[k] * q.sep; }
-      s = P3(m, x, y, z); var h = q.size * 0.5 * s[3]; if (s[0] + h < 0 || s[1] + h < 0 || s[0] - h > W || s[1] - h > H) continue;
+    for (i = 0; i < n; i++) { k = L ? L[i] : i; var pq_ = qpos(q, k); x = pq_[0]; y = pq_[1]; z = pq_[2]; if (q.dx) { x += q.dx[k] * q.sep; y += q.dy[k] * q.sep; z += q.dz[k] * q.sep; }
+      s = P3(m, x, y, z, q.base); var h = q.size * 0.5 * s[3]; if (s[0] + h < 0 || s[1] + h < 0 || s[0] - h > W || s[1] - h > H) continue;
       out.push({ g: q.gid + k, s: s, p: [x, y, z], h: h, kd: q.key }); if (out.length > cap) return null; }
     return out;
   }
@@ -767,9 +810,9 @@
     var stT = Math.min(2 * Math.PI * 1.55 / C.G, 2 * Math.PI * 0.55 / (C.G * C.G)), stR = Math.min(2 * Math.PI * 1.55 / Bn, 2 * Math.PI * 0.55 / (Bn * Bn)), Z0 = [0, 0, 0];
     var gc = [], gt = [];
     if (U.cube) { gc.push({ key: 'c', n: C.nvis, list: C.vis, px: C.cx, py: C.cy, pz: C.cz, dx: C.dx, dy: C.dy, dz: C.dz, sep: sp, m: mC, size: sz, eps: sz * 0.5, gid: 0, org: Z0, w: C.wts });
-      if (REF.on) gc.push({ key: 'rc', n: REF.nvis, list: REF.vis, px: REF.px, py: REF.py, pz: REF.pz, dx: null, sep: 0, m: mC, size: 2 / Bn, eps: 1 / Bn, gid: 2 * C.N, org: [REF.px[0], REF.py[0], REF.pz[0]], w: REF.wts }); }
+      if (REF.on) gc.push({ key: 'rc', n: REF.nvis, list: REF.vis, axes: REF.axes, dx: null, sep: 0, m: mC, size: 2 / Bn, eps: 1 / Bn, gid: 2 * C.N, org: REF.org, base: REF.org, w: REF.wts }); }
     if (dom) { gt.push({ key: 't', n: C.nvis, list: C.vis, px: C.tx, py: C.ty, pz: C.tz, dx: null, sep: 0, m: mT, size: stT, eps: stT * 0.5, gid: C.N, org: Z0, w: C.wPr });
-      if (REF.on) gt.push({ key: 'rt', n: REF.nvis, list: REF.vis, px: REF.tx, py: REF.ty, pz: REF.tz, dx: null, sep: 0, m: mT, size: stR, eps: stR * 0.5, gid: 2 * C.N + REF.n, org: [REF.tx[0], REF.ty[0], REF.tz[0]], w: REF.wPr }); }
+      if (REF.on) gt.push({ key: 'rt', n: REF.nvis, list: REF.vis, px: REF.tx, py: REF.ty, pz: REF.tz, dx: null, sep: 0, m: mT, size: stR, eps: stR * 0.5, gid: 2 * C.N + REF.n, org: REF.orgT, base: REF.orgT, w: REF.wPr }); }
     if (!M.multOK && !M.scanSkip && (gc.length + gt.length) && C.nvis * (gc.length && gt.length ? 2 : 1) > 200000) { gc = []; gt = []; ctx.fillStyle = '#ffd24a'; ctx.font = 'bold 12px ui-monospace,monospace'; ctx.fillText(Lg('clasificando el dominio en segundo plano (Worker)…', 'classifying the domain in the background (Worker)…'), 10, H - 12); }
     var cap = W * H / (LABPX * LABPX), sqC = [], sqT = [], pixC = [], pixT = [];
     gc.forEach(function (q) { var r = q.size * f0 >= LABPX ? sqCollect(q, cap - sqC.length, []) : null; if (r) sqC = sqC.concat(r); else pixC.push(q); });
@@ -824,7 +867,7 @@
     var seen = {}, out = [], A = W * H, p, g, kd, P, m, s, Bn = Number(M.B), f0 = Math.min(W, H) * 0.34 * V.zoom;
     for (p = 0; p < A; p++) { if (PX.kind[p] !== 1) continue; g = PX.vid[p]; if (g < 0 || seen[g]) continue; seen[g] = 1; kd = gKind(g);
       var size = kd === 'c' ? C.sz : kd === 'rc' ? 2 / Bn : kd === 't' ? Math.min(2 * Math.PI * 1.55 / C.G, 2 * Math.PI * 0.55 / (C.G * C.G)) : Math.min(2 * Math.PI * 1.55 / Bn, 2 * Math.PI * 0.55 / (Bn * Bn));
-      if (size * f0 < LABPX) continue; P = posOf(g, sp); m = kd === 'c' || kd === 'rc' ? mC : mT; s = P3(m, P[0], P[1], P[2]); out.push({ g: g, s: s, h: size * 0.5 * s[3], kd: kd, front: true }); }
+      if (size * f0 < LABPX) continue; P = posOf(g, sp); m = kd === 'c' || kd === 'rc' ? mC : mT; s = P3(m, P[0], P[1], P[2], orgOf(g)); out.push({ g: g, s: s, h: size * 0.5 * s[3], kd: kd, front: true }); }
     out.sort(function (a, b) { return a.s[2] - b.s[2]; }); return out;
   }
   /* refinamiento: caja de índices de las regiones en pantalla (cubo); si contiene como máximo un entero por píxel, se clasifica individualmente */
@@ -833,7 +876,7 @@
     if (sqC.length) sqC.forEach(function (it) { if (it.g < C.N) upd(it.g); });
     else { var S = Math.min(W, H) * 0.34 * V.zoom * DIST, ox = W / 2 + V.px, oy = H / 2 + V.py, m = mC, i, x, y, z, rz, f, sx, sy;
       for (i = 0; i < C.nvis; i++) { k = C.vis[i]; x = C.cx[k] + C.dx[k] * sp; y = C.cy[k] + C.dy[k] * sp; z = C.cz[k] + C.dz[k] * sp; rz = m[6] * x + m[7] * y + m[8] * z; f = S / (DIST + rz + 0.0001); sx = ox + (m[0] * x + m[1] * y + m[2] * z) * f; sy = oy - (m[3] * x + m[4] * y + m[5] * z) * f; if (sx >= 0 && sy >= 0 && sx <= W && sy <= H) upd(k); }
-      if (REF.on) for (i = 0; i < REF.nvis; i++) { j = REF.vis[i]; var P = [REF.px[j], REF.py[j], REF.pz[j]], s = P3(mC, P[0], P[1], P[2]); if (s[0] >= 0 && s[1] >= 0 && s[0] <= W && s[1] <= H) { var c = REF.c; if (c[0] < a[0]) a[0] = c[0]; if (c[1] > a[1]) a[1] = c[1]; if (c[2] < a[2]) a[2] = c[2]; if (c[3] > a[3]) a[3] = c[3]; if (c[4] < a[4]) a[4] = c[4]; if (c[5] > a[5]) a[5] = c[5]; break; } } }
+      if (REF.on) for (i = 0; i < REF.nvis; i++) { j = REF.vis[i]; var P = qpos({ axes: REF.axes }, j), s = P3(mC, P[0], P[1], P[2], REF.org); if (s[0] >= 0 && s[1] >= 0 && s[0] <= W && s[1] <= H) { var c = REF.c; if (c[0] < a[0]) a[0] = c[0]; if (c[1] > a[1]) a[1] = c[1]; if (c[2] < a[2]) a[2] = c[2]; if (c[3] > a[3]) a[3] = c[3]; if (c[4] < a[4]) a[4] = c[4]; if (c[5] > a[5]) a[5] = c[5]; break; } } }
     if (!refAnchor(mC) && a[1] >= 0) refRequest(a);   /* primero la caja anclada en el punto visible bajo el centro (o en n seguido); si no procede, la caja de regiones en pantalla */
   }
   /* ===== Rótulos dentro de la escena (solo presentación): coordenadas de los ejes, enteros n y primos.
@@ -881,7 +924,7 @@
       if (cSel) tag(cSel, Math.max(7, cSel[3] / Number(M.B) * 0.8 + 4), ln0, col0, true);
       if (tSel) tag(tSel, 9, ['n = ' + fmtB(M.sel), '(x,y,z) = (' + c0.x + ', ' + c0.y + ', ' + c0.z + ')', '(u,v) = (' + t0.u + ', ' + t0.v + ')'], col0, true); }
     /* elemento bajo el puntero */
-    if (V.hov >= 0 && C && V.hov < 2 * C.N + 2 * REF.n) { var eh = info(V.hov), kd = gKind(V.hov), P = posOf(V.hov, sp), sh = P3(kd === 'c' || kd === 'rc' ? mC : mT, P[0], P[1], P[2]); ring(sh, 4, '#ffd24a', 4);
+    if (V.hov >= 0 && C && V.hov < 2 * C.N + 2 * REF.n) { var eh = info(V.hov), kd = gKind(V.hov), P = posOf(V.hov, sp), sh = P3(kd === 'c' || kd === 'rc' ? mC : mT, P[0], P[1], P[2], orgOf(V.hov)); ring(sh, 4, '#ffd24a', 4);
       tag(sh, 6, eh.region ? ['n₀ = ' + fmtB(eh.n), Lg('región ', 'region ') + 'x∈[' + eh.x0 + ',' + (eh.x1 - 1n) + ']'] : ['n = ' + fmtB(eh.n), '(x,y,z) = ' + xyz(eh)].concat(kd === 't' || kd === 'rt' ? ['(u,v) = (' + eh.u + ', ' + eh.v + ')'] : []).concat(eh.cl === 'primo' ? [Lg('● primo', '● prime')] : eh.cl === 'compuesto' ? [Lg('compuesto', 'composite')] : []), '#ffd24a', true); }
     /* números dentro de cada celda visible (como las celdas del Laboratorio: cifras completas cuando caben, medidas con measureText) */
     for (i = 0; i < vis.length; i++) { var it = vis[i], e = info(it.g); if (e.region) continue; var side = it.h * 2 - 2, txt = String(e.n), f = Math.floor(Math.min(side / (txt.length * ratio), side * 0.45));
@@ -982,7 +1025,7 @@
     ['T-TAC-11', 'Periodicidad factorial', 'Factorial periodicity', 'W_q = ∏_{p<q} p ;  F_q = {qk : k ≥ q, gcd(k, W_q) = 1} ;  P_q = q·W_q ;  O_q = φ(W_q)', 'q primo', 'k coprimo con W_q ⇔ q es el menor factor primo; la condición es periódica módulo W_q en k, luego módulo qW_q en n.', function () { var q = M.p; if (classify(q).st !== 'primo') return [false, Lg('p no es primo', 'p is not prime')]; var P = TT.periodo(q), O = TT.ocupacionPeriodo(q), ok = true, t = ''; if (P < 2000000n) { var Pn = Number(P), qn = Number(q), c = 0; for (var n = qn * qn; n < qn * qn + Pn; n++) { var m = n, f = 0; for (var d = 2; d < qn; d++) if (m % d === 0) { f = 1; break; } if (!f && n % qn === 0) c++; } ok = BigInt(c) === O; t = Lg(' (enumerado ', ' (enumerated ') + c + ')'; } return [ok, 'P_q = ' + fmtB(P) + ', O_q = ' + fmtB(O) + t]; }],
     ['T-TAC-12', 'Ocupación modular exacta', 'Exact modular occupancy', 'A_q(L,U) = ⌊U/q⌋ − ⌊(L−1)/q⌋ ;  a = máx(q,⌈L/q⌉), b = ⌊U/q⌋ ;  O_q = Σ_{d|W_q} μ(d)(⌊b/d⌋ − ⌊(a−1)/d⌋)', 'q primo', 'Inclusión–exclusión (Möbius) sobre los primos menores que q.', function () { var q = M.p, L = M.L, U = M.L + M.K - 1n, A = TT.multiplos(q, L, U), t = ''; var O = classify(q).st === 'primo' ? TT.ocupacionFamilia(q, L, U) : null, ok = true; if (M.sieve) { var c = 0, cm = 0, s = M.sieve, qn = Number(q); for (var i = 0; i < s.K; i++) { if ((s.L + i) % qn === 0) cm++; if (s.spf[i] === qn && s.L + i >= qn * qn) c++; } ok = BigInt(cm) === A && (O === null || BigInt(c) === O); t = Lg(' · concordancia computacional SPF: ', ' · computational SPF agreement: ') + cm + ' / ' + c; } return [ok, 'A_q = ' + fmtB(A) + (O !== null ? ', O_q = ' + fmtB(O) : '') + t]; }],
     ['T-TAC-13', 'Proyección primorial', 'Primorial projection', '(n mod P_{j+1}) mod P_j = n mod P_j', 'P_j | P_{j+1}', 'Si a | m entonces (n mod m) mod a = n mod a.', function () { var ok = true; for (var j = 1; j <= 11; j++) if (!TT.proyecta(M.L + 12345n, j) || !TT.proyecta(M.L + M.K - 1n, j)) ok = false; return [ok, Lg('niveles 1..11 sobre L+12345 y U', 'levels 1..11 at L+12345 and U')]; }],
-    ['T-TAC-14', 'Ocupación residual', 'Residual occupancy', 'φ(P) = ∏(p−1) ;  ρ(P) = ∏(p−1)/p', 'P primorial', 'Multiplicatividad de φ en producto de primos distintos.', function () { var j = M.j, ph = TT.phiPrimorial(j), P = TT.primorial(j), ok = true; if (P < 200000n) { var c = 0, bp = basePrimes().slice(0, j); for (var n = 0; n < Number(P); n++) { var g = true; for (var a = 0; a < bp.length; a++) if (n % bp[a] === 0) g = false; if (g) c++; } ok = BigInt(c) === ph; } return [ok, 'φ(P_' + j + ') = ' + fmtB(ph) + ', P_' + j + ' = ' + fmtB(P)]; }],
+    ['T-TAC-14', 'Ocupación residual', 'Residual occupancy', 'φ(P) = ∏(p−1) ;  ρ(P) = ∏(p−1)/p', 'P primorial', 'Multiplicatividad de φ en producto de primos distintos.', function () { var j = M.j, ph = TT.phiPrimorial(j), P = TT.primorial(j), ok = true; if (P < 200000n) { var c = 0, bp = primerosBase(j).slice(0, j); for (var n = 0; n < Number(P); n++) { var g = true; for (var a = 0; a < bp.length; a++) if (n % bp[a] === 0) g = false; if (g) c++; } ok = BigInt(c) === ph; } return [ok, 'φ(P_' + j + ') = ' + fmtB(ph) + ', P_' + j + ' = ' + fmtB(P)]; }],
     ['T-TAC-15', 'Intersección modular', 'Modular intersection', 'p | n ∧ q | n ⇔ pq | n ;  ⋂ {n : p | n} = {n : ∏p | n}', 'p ≠ q primos', 'Lema de Euclides / teorema fundamental de la aritmética.', function () { var S = [2n, 3n, M.p === 2n || M.p === 3n ? 5n : M.p], cnt = TT.contarInterseccion(M.L, M.B, S), ok = true; if (brute(M.K)) { var c = 0n; for (var i = 0n; i < M.K; i++) if (TT.intersecta(M.L + i, S)) c++; ok = c === cnt; } return [ok, '{' + S.join(',') + '}: ' + fmtB(cnt) + ' ' + Lg('posiciones', 'positions')]; }],
     ['T-TAC-16', 'Incidencia sobre secciones', 'Incidence on sections', 'n = A + α·i + β·j ;  p ∤ α ⇒ i ≡ −α⁻¹(A + β·j) (mod p) ;  diagonal x=y con B ≡ −1: z ≡ −L (mod p)', 'p primo', 'Despejar i con el inverso modular α⁻¹ (existe si p ∤ α).', function () { var p = M.p, ok = true, c = 0; for (var j = 0n; j < 20n; j++) { var r = TT.seccion(M.L, M.B + 1n, M.B * M.B, p, j); for (var i = 0n; i < 2n * p && i < 400n; i++) { var real = (M.L + (M.B + 1n) * i + M.B * M.B * j) % p === 0n; if (r.caso === 'i') { if (real !== (i % p === r.i0)) ok = false; } else if (real !== r.cumple) ok = false; c++; } } return [ok, c + ' ' + Lg('comprobaciones sobre la diagonal x=y', 'checks on diagonal x=y')]; }],
     ['T-TAC-17', 'T-REIM · Anulación estructural hereditaria', 'T-REIM · Hereditary structural annulment', 'C_d(a,b) = ⌊b/d⌋ − ⌊(a−1)/d⌋ ;  C_d(a,b) = 0 ⇒ ∀m ≥ 1: C_{dm}(a,b) = 0 ;  0 ≤ C_{dm} ≤ C_d', ['d ≥ 1, m ≥ 1, 1 ≤ a ≤ b', 'd ≥ 1, m ≥ 1, 1 ≤ a ≤ b'], ['M_{dm} ⊆ M_d, luego 0 ≤ C_{dm} ≤ C_d; si C_d = 0 el conjunto de múltiplos de d es vacío y también el de cualquier múltiplo de d.', 'M_{dm} ⊆ M_d, hence 0 ≤ C_{dm} ≤ C_d; if C_d = 0 the set of multiples of d is empty and so is that of any multiple of d.'], function () { var q = M.p; if (classify(q).st !== 'primo') return [false, Lg('p no es primo', 'p is not prime')]; var a = M.L < 2n ? 2n : M.L; a = (a + q - 1n) / q; if (a < q) a = q; var b = (M.L + M.K - 1n) / q; if (b < a) return [true, Lg('intervalo de multiplicadores vacío: ocupación 0', 'empty multiplier interval: occupancy 0')]; var D = b < BigInt(BIG.SIEVEMAX) ? Number(b) : BIG.SIEVEMAX, ok = true, nulos = 0, he = 0, d, m, cd, cm; var Cn = function (x) { return Number(b / BigInt(x) - (a - 1n) / BigInt(x)); }; for (d = 1; d <= D && ok; d++) { cd = Cn(d); if (cd === 0) nulos++; for (m = 2; d * m <= D; m++) { cm = Cn(d * m); he++; if (cm < 0 || cm > cd || (cd === 0 && cm !== 0)) { ok = false; break; } } } return [ok, Lg('d ≤ ', 'd ≤ ') + D + Lg(': divisores nulos ', ': null divisors ') + nulos + Lg(', pares (d, dm) verificados ', ', verified pairs (d, dm) ') + he]; }],
@@ -1054,7 +1097,7 @@
   function expLib(TT, BIG) {
     /* Biblioteca de experimentos. Autocontenida (se serializa al Worker). Todos los recorridos son por ventanas: la memoria es
        constante respecto del dominio; los recursos físicos se administran, no definen el dominio matemático. */
-    var RC = TT.raci, WIN = 1048576, BPN = { lim: 0, ps: [] };
+    var RC = TT.raci, WIN = BIG.VENT, BPN = { lim: 0, ps: [] };
     function LGp(P) { return function (es, en) { return P && P.__lang === 'en' ? en : es; }; }
     function primosNum(n) { n = Math.max(Math.floor(n), 1000); if (BPN.lim >= n) return BPN.ps; BPN.ps = RC.primosHasta(n).map(Number); BPN.lim = n; return BPN.ps; }
     function primerosN(n) { var lim = 128, ps; for (;;) { ps = primosNum(lim); if (ps.length >= n) return ps.slice(0, n); lim *= 2; } }
@@ -1066,7 +1109,7 @@
       for (i = 0; i < w && lo + BigInt(i) < 2n; i++) c[i] = 1;
       return c;
     }
-    function ventanas(L, K, f) { var s, w; for (s = 0n; s < K; s += BigInt(WIN)) { w = Number(K - s < BigInt(WIN) ? K - s : BigInt(WIN)); f(L + s, w, s); } }
+    function ventanas(L, K, f) { var s, w; if (!(WIN >= 1)) throw new Error('T-CAS no disponible: sin capacidad por ventana (ttac_cas.js)'); for (s = 0n; s < K; s += BigInt(WIN)) { w = Number(K - s < BigInt(WIN) ? K - s : BigInt(WIN)); f(L + s, w, s); } }
     function marcaMenores(lo, w, q) {                    /* m[i] = 1 si algún primo < q divide a lo+i (n ≥ 2 no cubierto: el llamador acota n ≥ q²) */
       var qn = Number(q), ps = qn > 2 ? primosNum(qn - 1).filter(function (p) { return p < qn; }) : [], m = new Uint8Array(w), i, j, p, pp, f;
       for (i = 0; i < ps.length; i++) { p = ps[i]; pp = BigInt(p); f = Number((pp - lo % pp) % pp); for (j = f; j < w; j += p) m[j] = 1; }
